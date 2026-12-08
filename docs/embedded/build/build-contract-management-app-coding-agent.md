@@ -1,172 +1,202 @@
 ---
-title: Build a contract management app with a coding agent
-description: Build a contract management app for a legal team with the SharePoint Embedded MCP server and a coding agent, and see how each part of the app maps to SharePoint Embedded.
-ms.date: 11/27/2026
+title: Build a contract-file management starter with a coding agent
+description: Use SharePoint Embedded and a coding agent to organize two contract matters in a React starter, upload a sample file, and download it in your development tenant.
+ms.date: 12/08/2026
+ms.topic: how-to
 ai-usage: ai-assisted
 ---
 
-# Build a contract management app with a coding agent
+# Build a contract-file management starter with a coding agent
 
 **Applies to:** Developer
 
 <!-- agent:
 task_type: how-to
 audience: developer
-outcome: Build and run a contract management app in a development tenant with the SharePoint Embedded MCP server, and map each part of the app to a SharePoint Embedded concept.
+outcome: Organize two contract matters in SharePoint Embedded, upload a fictional note with the MCP server, and download it through a local React app.
 next: share-files-manage-permissions.md
 -->
 
-[!INCLUDE [Install the SharePoint Embedded MCP server](../includes/mcp-install-buttons.md)]
+Build a React starter that a legal team can use to organize contract files. A *matter* is a collection of documents for one contract, such as a master services agreement or a nondisclosure agreement (NDA). In this walkthrough, you'll create two matters, upload a note to one of them with a coding agent, and download that same note through the app. The starter doesn't implement legal review, approvals, electronic signatures, or renewal tracking.
 
-This example builds a contract management app for a legal team. The team tracks each contract matter, such as a master services agreement or a nondisclosure agreement (NDA), from first draft to signature and renewal.
+## Move from a sandbox to your development tenant
 
-You describe the app to a coding agent. The agent calls tools from the [SharePoint Embedded MCP server](sharepoint-embedded-mcp-server.md) to create the SharePoint Embedded resources in your tenant, and then scaffolds and runs the app on your machine.
+If you explored a simulated contract workspace, the difference here is where the files live. A simulation uses sample data without signing you in. This starter uses your account to access real SharePoint Embedded resources. No sandbox data, IDs, or configuration carry over. Use the IDs returned by provisioning, not IDs from a demo.
 
 > [!CAUTION]
-> These prompts create real resources in the tenant you're signed in to. Use a development tenant, not production.
+> Use a development tenant and fictional files. The prompts create resources and can grant another user access. Check the tenant and review each proposed change before approving it.
+
+## Why use the MCP server?
+
+You can build the same app [without the MCP server](build-app-end-to-end.md). In this walkthrough, the [SharePoint Embedded Model Context Protocol (MCP) server](sharepoint-embedded-mcp-server.md) gives the coding agent tools to provision the owning app and storage, generate the React starter, and write its configuration from the saved resource IDs. Without those tools, you or the agent must implement those steps and pass the identifiers between them. The server doesn't implement the file browsing and download experience for you.
 
 ## Prerequisites
 
-- The SharePoint Embedded MCP server, installed in an MCP client such as Visual Studio Code with GitHub Copilot. Use the buttons at the top of this article, or follow [Install and configure](sharepoint-embedded-mcp-server.md#install-and-configure).
-- The remaining [MCP server prerequisites](sharepoint-embedded-mcp-server.md#prerequisites): Node.js 22 or later, the Azure CLI, and tenant-admin access.
-- A development tenant that doesn't already have a trial container type. A tenant can have only one trial container type at a time. An expired trial type still occupies that slot until it's removed; creating another owning app doesn't reset the quota. For the trial restrictions, see [Create a trial container type](create-container-type.md#create-a-trial-container-type).
+- Visual Studio Code with GitHub Copilot in agent mode. Other supported clients have their own [installation instructions](sharepoint-embedded-mcp-server.md#install-and-configure).
+- A Node.js version supported by the installed MCP package. Check the [server prerequisites](https://github.com/microsoft/SharePoint-Embedded-MCP-Server#prerequisites).
+- The [Azure CLI](/cli/azure/install-azure-cli) and a Microsoft 365 development tenant with SharePoint. If you don't have the [required administrative access](sharepoint-embedded-mcp-server.md#prerequisites), ask the tenant administrator to review the owning-app registration and permission consent with you. Access to a matter's files doesn't grant permission to provision resources.
+- An available trial container-type slot. A tenant can have one free trial type at a time. It lasts 30 days and allows five containers, including recycled containers. This example uses three: the default container and two matters. An expired trial still occupies its slot until removed. If a trial already exists, [resume your own example](#resume-an-interrupted-build) or use another development tenant. Don't remove someone else's trial or enable paid billing to continue. See [Create a trial container type](create-container-type.md#create-a-trial-container-type).
 
-## How the app maps to SharePoint Embedded
+Install the preview MCP server in your client. Record the client and installed server versions so you can reproduce the result. The tutorial starts from the [React reference app](https://github.com/microsoft/SharePoint-Embedded-MCP-Server/tree/main/samples/react-spa-functions); the build prompt asks the agent to extend its root file list with folder navigation and download.
 
-Each action in the app corresponds to a SharePoint Embedded concept, and the coding agent uses an MCP tool to set it up:
+[!INCLUDE [Install the SharePoint Embedded MCP server](../includes/mcp-install-buttons.md)]
 
-| In the app | In SharePoint Embedded | Tool the agent calls |
+## Understand the app's storage model
+
+| In the starter | In SharePoint Embedded | Tool the agent uses |
 |---|---|---|
-| The contract management product | An owning app, one [container type](../plan/container-types-containers.md), and a default container | `project_provision` |
-| A new contract matter | One container, which is the matter's content and permission boundary | `container_create` |
-| Drafts, signed copies, and correspondence | Folders in the matter's container | `content_folder_create` |
-| Contract notes | A file in the matter's container | `content_file_upload` |
-| Reviewers on a matter | [Members of the container](share-files-manage-permissions.md#understand-container-roles) with a role such as writer | `container_permissions_manage` |
+| App setup | The owning Microsoft Entra app, its [container type](../plan/container-types-containers.md), and a default container | `project_provision` |
+| One contract matter | One container: the content and permission boundary for that matter | `container_create` |
+| Drafts, signed copies, and correspondence | Three folders in the matter's container | `content_folder_create` |
+| Contract notes | A text file in the matter's Drafts folder | `content_file_upload` |
+| A reviewer | A [container member](share-files-manage-permissions.md#understand-container-roles) with a role such as writer | `container_permissions_manage` |
 
-SharePoint Embedded stores the documents and enforces access. Contract stages, due dates, approvals, and signatures are your app's business logic. Keep them in your app's data store, or as [metadata columns](container-metadata.md) on the files.
+SharePoint Embedded stores the files and enforces access. If your app needs a due date or a contract stage, you can [define columns on a container and set field values on its files](container-metadata.md). Your app still implements the workflow that acts on those values.
 
 ## Build the app
 
-1. Create an empty local folder for the reference app. If your MCP client requires a workspace, select that existing folder before starting the chat. Don't overwrite an existing app when retrying setup.
-1. Choose the development tenant ID and sign in to that tenant. Replace `<tenant-id>` before running this command:
+Open an empty local folder in Visual Studio Code. For a new build, don't point the agent at an existing app. If you use more than one tenant, first [isolate this server's state](#check-the-servers-tenant).
 
-    ```powershell
-    az login --tenant <tenant-id> --allow-no-subscriptions
-    ```
+1. Replace `<tenant-id>` with the development tenant ID and sign in:
 
-    If you've used the server with another tenant, first follow [Work with more than one tenant](sharepoint-embedded-mcp-server.md#work-with-more-than-one-tenant). Keep each server instance's authentication and provisioning state separate.
-1. In your MCP client, such as Copilot Chat in agent mode, paste this prompt:
+   ```powershell
+   az login --tenant <tenant-id> --allow-no-subscriptions
+   az account show --query tenantId --output tsv
+   ```
 
-    ```text
-    Using the SharePoint Embedded MCP server, build a contract management app in my tenant:
+1. Open Copilot Chat in agent mode and paste this prompt:
 
-    1. Check my sign-in and provisioning readiness, and confirm the intended tenant ID before changing resources. Create or reuse an owning app named "Contract Matters" if needed to authenticate SPE calls, complete its sign-in, and list the container types. If a trial type already exists, report it and stop before creating a new type; do not delete existing resources or enable paid billing automatically.
-    2. Using that saved owning app, provision a trial container type named "Contract Matters" and its default container.
-    3. Scaffold the React reference app as "contract-matters" in the empty target folder, and write its configuration from the provisioning state before creating the matter containers. Use a distinct local SPA callback path, such as /auth/callback.html, configure MSAL and its callback page to use it, and register that exact URI as a Single-page application redirect. Preserve the MCP desktop loopback redirect.
-    4. Use container_create, not the app UI, to create two containers for these contract matters: "Fabrikam master services agreement" and "Northwind mutual NDA".
-    5. In each matter container, create the folders Drafts, Signed, and Correspondence.
-    6. Run the app locally and give me its URL. Verify browser sign-in, the three active containers, and the exact three folder names in each matter. Report any incomplete step instead of treating a running web server as completed provisioning.
-    ```
+   ```text
+   Build a contract-file starter in the empty folder I opened. Use the SharePoint
+   Embedded MCP server, trial billing only, and fictional data. Don't deploy.
 
-1. Complete both sign-ins when prompted: the Azure CLI sign-in and the owning app's Microsoft sign-in are separate. Approve each tool call when the client asks. Folder and file operations also ask you to grant content access first; review any additional permission consent before approving it.
+   1. Run status_get. Show the tenant ID and ask me to confirm it before making
+      changes. Stop on a mismatch. For this example, use the name "Contract Matters"
+      for the owning app. Only reuse an app if I confirm its ID and ownership.
+      Complete owning-app sign-in and list all container types. If a trial exists,
+      show its ID and owning app and stop. Don't remove it or enable paid billing.
+   2. Use project_provision with the confirmed owning app to create the
+      "Contract Matters" trial type and its default container. Record their IDs.
+   3. Use project_scaffold with architecture react-spa-functions and project
+      name contract-matters in the empty target folder. Use project_hydrate_config
+      before creating either matter. Don't overwrite an existing project.
+   4. Set up a distinct local SPA callback path, such as /auth/callback.html.
+      Configure MSAL and the callback page for the app's sign-in flow. Register
+      that exact URI under Single-page application. Preserve the desktop
+      loopback redirect and existing unrelated redirects.
+   5. Use container_create, not the app UI, for "Fabrikam master services agreement"
+      and "Northwind mutual NDA". Request content-access consent first, then
+      create Drafts, Signed, and Correspondence in each matter. Record their IDs.
+   6. Extend the reference app: open folders, return to the matter root, refresh
+      the current folder, and provide a keyboard-accessible Download action.
+      Read the selected file from Microsoft Graph as the signed-in user.
+      Surface request errors. Don't use public sharing links, mock file contents,
+      or client secrets in browser code.
+   7. Show me the changes. Run the production build and start the app locally.
+      Return the local URL and the tenant, owning-app, type, and container IDs.
+      Report any incomplete steps; a running server isn't proof of tenant access.
+   ```
 
-A trial container type is free and lasts 30 days. It allows up to five containers, including containers in the recycle bin. This example uses three: the default container created during provisioning and the two matter containers.
+1. Review the tool calls and permission requests. Azure CLI sign-in, owning-app sign-in, and browser sign-in to the generated app are separate. File and folder operations also require explicit content-access consent.
+1. Open the returned local URL and sign in. In **Connection details**, compare the tenant, owning app, and container type IDs with the provisioning output. Select **Refresh**: you should see the default container, **Fabrikam master services agreement**, and **Northwind mutual NDA**.
+1. Open each matter. Check that you can open **Drafts**, **Signed**, and **Correspondence** and return to the matter root. Keep the IDs for a retry or cleanup.
 
-### Verify the result
+If any check fails, see [Troubleshooting setup](#troubleshooting-setup).
 
-Open the local URL, sign in with an account in the intended tenant, and refresh the container list. Confirm all of these outcomes:
+## Upload and download your first file
 
-- The connection settings contain the intended tenant, owning app, and container type IDs.
-- The default container and both named matter containers exist and are active.
-- Each matter contains folders named exactly `Drafts`, `Signed`, and `Correspondence`.
-- Container and folder requests succeed without an authentication or service error.
-- The reference app's production build succeeds.
+1. In the same chat, paste:
 
-Keep the IDs returned by provisioning. If a later step fails, resume with those resources instead of creating duplicate apps or containers.
+   ```text
+   Confirm the saved tenant and Fabrikam master services agreement container ID.
+   Locate its existing Drafts folder. If Fabrikam-MSA-notes.txt already exists,
+   ask me before replacing it. Don't create a new container or folder.
+   Use content_file_upload to upload Fabrikam-MSA-notes.txt into Drafts with
+   this exact text: Review the renewal terms.
+   Report the result and the container, folder, and file IDs.
+   ```
 
-## Troubleshoot setup
+1. Approve content access if requested. In the app, open **Fabrikam master services agreement** > **Drafts**, then refresh the folder.
+1. Select **Download** for **Fabrikam-MSA-notes.txt**. Open the downloaded file in a text editor. Its contents should be `Review the renewal terms.`
+1. Reload the app, sign in again if required, and return to the same folder. Confirm the file is still listed.
 
-### The server still uses the previous tenant
+An upload response or a file name in a list doesn't prove that a user can retrieve the contents. If you can't open **Drafts** or there's no **Download** action, ask the agent to finish the app changes before counting the workflow as complete.
 
-Run `status_get` after restarting the configured server, and compare its tenant ID with the one you intended to use. A successful sign-in in another terminal doesn't prove that the running MCP server uses that terminal's cache. Use separate `SPE_DATA_DIR` and `AZURE_CONFIG_DIR` paths, sign in with the same Azure CLI directory configured for the server, and restart the correct server instance. Don't reuse an old tenant's provisioning state or clear another instance's cache.
+For the APIs behind these actions, see [List the children of a drive item](/graph/api/driveitem-list-children) and [Download a file, including from a JavaScript app](/graph/api/driveitem-get-content).
 
-For configuration examples and owning-app sign-in recovery, see [Use the MCP server to build apps with a coding agent](sharepoint-embedded-mcp-server.md#work-with-more-than-one-tenant).
+## Add a reviewer (optional)
 
-### Browser sign-in fails with AADSTS9002326 or AADSTS50011
+Use an approved test account. Replace `<reviewer-email>` in the prompt:
 
-Check the exact redirect URI requested by MSAL and its platform on the owning Entra app. Register the browser callback under **Single-page application**, not **Web** or **Mobile and desktop applications**.
+```text
+Show me the saved tenant, the Fabrikam master services agreement container ID,
+and the proposed role for <reviewer-email>. After I approve the change, use
+container_permissions_manage to add the account as a writer on that container
+only. Don't change permissions on any other matter.
+```
 
-Entra ignores port numbers when matching localhost redirect URIs. An MCP desktop callback of `http://localhost` and a SPA callback of `http://localhost:5173` therefore collide, even though both appear in the registration. Use different paths, for example:
-
-| Client | Platform | Example redirect URI |
-|---|---|---|
-| MCP server | Mobile and desktop applications | `http://localhost` |
-| Local React app | Single-page application | `http://localhost:5173/auth/callback.html` |
-
-The React app must request that same SPA callback and provide a callback page appropriate for its MSAL sign-in flow. Adding the URI in Entra without updating the app doesn't fix the mismatch. For a popup-based app, a minimal static callback page lets the opener finish authentication; a redirect-based app must process the redirect response with MSAL.
-
-For the matching rules, see [Redirect URI localhost exceptions](/entra/identity-platform/reply-url#localhost-exceptions). Reload the app and start a new sign-in after correcting the registration.
-
-### Trial provisioning fails with HTTP 422
-
-If the error says the tenant has reached its maximum number of trial container types, inspect the existing trial with `container_type_list` and `container_type_get`. Check its owning app, active containers, and recycle-bin containers before considering cleanup. An expiry date or rounded storage value isn't proof that the content is disposable.
-
-Ask the resource owner to approve any irreversible deletion. Don't remove unrelated standard types to address the single-trial quota, delete an owning app before its containers, or run `project_cleanup` against newly created state to try to remove an unrelated old trial. Keep any owning app already created for this example so provisioning can resume after capacity is available.
-
-If approved cleanup isn't possible, use another development tenant, request support, or explicitly choose standard billing after reviewing its costs. Don't switch billing automatically.
-
-### An existing container is read-only to administrators
-
-An older container can be controlled by its owning application even when an administrator can view it. If SharePoint reports that the container is read-only to administrators or Graph returns `Admin operations are not permitted on this container.`, stop the administrative deletion attempt. `-Force`, additional admin roles, or removing the owning app aren't a cleanup solution.
-
-Use the owning application's supported data-access workflow instead. In an application-only workflow, the app needs the Microsoft Graph `FileStorageContainer.Selected` application permission, the appropriate container-type grant, and a valid credential. Delegated administrative access with `FileStorageContainer.Manage.All` isn't equivalent to that application-only identity.
-
-Confirm that existing certificates or secrets haven't expired. Don't expose or export private keys, create credentials without approval, or override retention and read-only controls. If a temporary credential is explicitly approved, preserve existing credentials and remove only the temporary credential and its private key after the attempt.
-
-For supported deletion permissions, see [Delete a container](/graph/api/filestorage-delete-containers) and [Permanently remove a deleted container](/graph/api/filestorage-delete-deletedcontainers). Confirm that both the active and deleted collections are empty before unregistering and removing an approved trial type. If the owning application can't perform supported cleanup, contact its owner or Microsoft support.
-
-### Permanent deletion fails in a preview server
-
-Check the container's current collection and the operation supported by your installed server version. The Graph `POST /storage/fileStorage/containers/{id}/permanentDelete` action targets an active container; it isn't the same operation as `DELETE /storage/fileStorage/deletedContainers/{id}` for a recycled container.
-
-If a preview tool returns `Operation not supported` or `Invalid hostname for this tenancy`, record the server version, error, and correlation ID. Don't repeat the same failed call or treat a soft deletion as permanent cleanup. Use a supported workflow to remove the approved recycled container through the [deleted-container API](/graph/api/filestorage-delete-deletedcontainers), with the appropriate app or administrator permissions. If the MCP tool doesn't expose that operation, report the limitation and obtain approval for the supported cleanup method instead of continuing `project_cleanup`.
-
-After a successful deletion response, verify both collections again. If the inventory still shows a completed deletion, allow the state to propagate and repeat the read-only check rather than issuing the same irreversible deletion again. Continue type and app cleanup only after empty collections are verified.
-
-## Work with the matters
-
-After the app runs, keep going in the same chat. Replace the placeholder values with your own.
-
-- Add a reviewer to a matter:
-
-    ```text
-    Add <reviewer email> as a writer on the "Fabrikam master services agreement" container.
-    ```
-
-- Upload contract notes:
-
-    ```text
-    Using content_file_upload, create "Fabrikam-MSA-notes.txt" in the Drafts folder of the "Fabrikam master services agreement" container with the text "Review the renewal terms."
-    ```
+Have the reviewer sign in with their own account, open the existing note in **Drafts**, and download it. Assigning a role and confirming effective access are separate checks. If access fails, check app consent and [container membership](share-files-manage-permissions.md#understand-container-roles) rather than granting an administrator role.
 
 ## Clean up
 
-The `project_cleanup` tool acts on the server instance's saved provisioning state and doesn't delete containers. First confirm that the tenant, owning app, and trial type in that state belong to this example. If any containers remain, including containers in the recycle bin, cleanup stops and keeps the type and app. Permanently delete only the approved example containers first, then preview cleanup:
+Stop the local server. That doesn't remove tenant resources or local files. When you no longer need the example, use the same MCP server instance: `project_cleanup` acts on its saved state, not the display name you type. It doesn't purge containers.
+
+> [!WARNING]
+> Permanent deletion can't be undone. Check the tenant, resource IDs, and contents before approving deletion. Stop if resources are shared with another app or subject to retention.
 
 ```text
-Using the SharePoint Embedded MCP server, clean up the contract management example:
-
-1. Confirm the intended tenant, saved owning app, and exact "Contract Matters" trial type ID, then list its active and deleted containers.
-2. Resolve the IDs of the default container and the two example matters. Stop if unexpected dependencies appear. With container_delete, soft-delete only these approved containers. Ask me before permanently removing each one from the deleted collection. Use the supported recycled-container operation; if the installed MCP tool cannot perform it, report that limitation and wait for an approved supported cleanup method rather than retrying an active-container action.
-3. Use container_list and container_deleted_list to confirm that both collections are empty.
-4. Run project_cleanup without confirmation to preview its exact trial type and owning app. After I approve that preview, run it with confirm=true. Keep production-type protection enabled and report any incomplete deletion.
+1. Verify the saved tenant, owning-app ID, and Contract Matters trial type ID.
+   List all active and recycled containers of that type. Match only the default
+   container and the two example matters by saved ID. Stop on any mismatch.
+2. Show their names and IDs. Ask before soft-deleting the approved containers.
+   Ask separately before permanently removing each one from the deleted
+   collection. If the installed tool doesn't support recycled-container deletion,
+   stop and report it. Don't retry an active-container operation.
+3. Use container_list and container_deleted_list to verify both collections
+   are empty. Allow for propagation and repeat reads, not irreversible deletes.
+4. Preview project_cleanup without confirmation. Show the trial type and app
+   it will remove. Only after I approve, run with confirm=true. Keep protection
+   for billed resources enabled. Report any incomplete deletion.
 ```
 
-Permanent deletion can't be undone. Confirm each deletion only after you check the container name.
+## Troubleshooting setup
+
+### Resume an interrupted build
+
+Don't paste the new-build prompt into a partially completed project. Use the saved IDs, not display names, to resume:
+
+```text
+Run status_get. Compare the tenant, owning app, trial type, and container IDs
+with my earlier run. Inspect my existing project, configuration, and folders.
+Show what succeeded, what's missing, and your resume plan. Wait for approval.
+Reuse only confirmed resources. Don't scaffold over files, reset state,
+delete resources, or enable paid billing. Stop if ownership is uncertain.
+Repeat browser sign-in, folder navigation, and the sample download afterward.
+```
+
+### Check the server's tenant
+
+Set separate absolute `SPE_DATA_DIR` and `AZURE_CONFIG_DIR` paths for each tenant's MCP server instance. Before signing in, set `AZURE_CONFIG_DIR` in the terminal to the same path configured for that server. Restart that instance and compare the tenant reported by `status_get` with your intended tenant. A successful sign-in in another terminal doesn't switch a running server. Don't clear another instance's cache. See [MCP server configuration](sharepoint-embedded-mcp-server.md#configuration).
+
+### Check the browser callback
+
+For `AADSTS9002326` or `AADSTS50011`, compare the exact URI requested by Microsoft Authentication Library (MSAL) with the app registration. Microsoft Entra ID [ignores localhost port numbers when matching redirects](/entra/identity-platform/reply-url#localhost-exceptions). Use distinct paths: for example, `http://localhost` for the MCP **Mobile and desktop applications** redirect and `http://localhost:5173/auth/callback.html` for the **Single-page application** redirect. Use the app's actual port. Configure the app to serve that callback page and use it in MSAL; changing the registration alone isn't enough.
+
+### Check trial capacity and content access
+
+- **Trial quota (HTTP 422):** Use `container_type_list` and `container_type_get` to identify the existing trial and its owning app. Inspect both active and recycled containers. An expiry date doesn't mean it's safe to delete data. If the trial belongs to someone else, contact its owner or use another development tenant.
+- **Content access denied:** Review the separate `content_access_grant` request for the intended instance. It lets the server use content tools; it doesn't grant the signed-in user access to a matter. See [Troubleshoot content-tool consent](https://github.com/microsoft/SharePoint-Embedded-MCP-Server/blob/main/docs/TROUBLESHOOTING.md#content-tools-fail-before-content_access_grant).
+
+### Use the supported cleanup workflow
+
+If the service reports `Admin operations are not permitted on this container.`, stop the administrative deletion attempt. Use the owning application's supported workflow or contact its owner. Application-only access requires the `FileStorageContainer.Selected` application permission, the appropriate container-type grant, and a valid credential. Don't add administrator roles, bypass retention, or export private keys to force cleanup.
+
+Don't create credentials without the owner's approval. If the owner authorizes a temporary credential, preserve existing credentials and remove only the temporary credential and its private key afterward.
+
+[Deleting an active container](/graph/api/filestorage-delete-containers) and [permanently removing a recycled container](/graph/api/filestorage-delete-deletedcontainers) are different operations. For `Operation not supported` or `Invalid hostname for this tenancy`, record the server version, error, and correlation ID. Don't repeat a failed destructive call. If your installed tool doesn't support the required operation, get approval for a supported method or contact Microsoft support. Don't delete the owning app first.
 
 ## Next steps
 
-- Add [search across matters](search-containers-files.md) to your app.
-- Store contract stages and dates as [container metadata](container-metadata.md).
-- Learn more about [sharing files and managing permissions](share-files-manage-permissions.md).
-- See every tool the server provides in [Use the MCP server to build apps with a coding agent](sharepoint-embedded-mcp-server.md#available-tools).
+- [Search across containers and files](search-containers-files.md).
+- [Define metadata columns and store values on files](container-metadata.md).
+- [Share files and manage container permissions](share-files-manage-permissions.md).
